@@ -1,0 +1,5 @@
+obj/
+tinyhttpd
+tests/run_tests
+*.o
+*.out
