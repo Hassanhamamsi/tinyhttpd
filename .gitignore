@@ -1,5 +1,5 @@
-obj/
-tinyhttpd
-tests/run_tests
+build/
+build-san/
 *.o
 *.out
+core

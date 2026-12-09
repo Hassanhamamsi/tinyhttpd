@@ -1,53 +1,51 @@
-CC      = gcc
+CC      ?= gcc
+STD      = -std=gnu11
+WARN     = -Wall -Wextra -Wpedantic -Wshadow -Wformat=2 -Wconversion -Wstrict-prototypes
 
-# ── Security-oriented compiler flags ──────────────────────────────────
-#
-#   -Wall -Wextra -Wpedantic    → catch as many code issues as possible
-#   -Wformat=2 -Wformat-overflow→ flag printf format-string bugs
-#   -Wshadow                    → catch variable shadowing (a source of bugs)
-#   -fstack-protector-strong    → detect stack smashing at runtime
-#   -D_FORTIFY_SOURCE=2         → extra glibc runtime checks (strcpy etc.)
-#   -g3                         → full debug symbols for GDB / valgrind
-#
-CFLAGS  = -Wall -Wextra -Wpedantic -Wshadow \
-          -Wformat=2 -Wformat-overflow=2    \
-          -fstack-protector-strong          \
-          -D_FORTIFY_SOURCE=2               \
-          -g3
+# make SAN=1  ->  AddressSanitizer + UBSan build (use it while debugging!)
+ifeq ($(SAN),1)
+  OPT     = -O0 -g3 -fsanitize=address,undefined -fno-omit-frame-pointer
+  HARDEN  = -fstack-protector-strong -fPIE
+  SANLD   = -fsanitize=address,undefined
+  BUILD   = build-san
+else
+  OPT     = -O2 -g -D_FORTIFY_SOURCE=2
+  HARDEN  = -fstack-protector-strong -fPIE
+  SANLD   =
+  BUILD   = build
+endif
 
-# ── Linker hardening ───────────────────────────────────────────────────
-#   -z relro   → make GOT read-only after startup (mitigates GOT overwrite)
-#   -z now     → resolve all symbols at startup (enables full RELRO)
-#
-LDFLAGS = -Wl,-z,relro,-z,now
+CFLAGS  += $(STD) $(WARN) $(OPT) $(HARDEN) -Iinclude
+LDFLAGS += $(SANLD) -pie -Wl,-z,relro,-z,now,-z,noexecstack
 
-SRC_DIR = src
-INC_DIR = include
-OBJ_DIR = obj
+SRCS     = $(wildcard src/*.c)
+LIB_SRCS = $(filter-out src/main.c,$(SRCS))
+OBJS     = $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS))
+LIB_OBJS = $(patsubst src/%.c,$(BUILD)/%.o,$(LIB_SRCS))
+TARGET   = $(BUILD)/tinyhttpd
 
-SRCS    = $(wildcard $(SRC_DIR)/*.c)
-OBJS    = $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(SRCS))
-TARGET  = tinyhttpd
+.PHONY: all test attack clean
 
-.PHONY: all clean tests
-
-all: $(OBJ_DIR) $(TARGET)
-
-$(OBJ_DIR):
-	mkdir -p $(OBJ_DIR)
+all: $(TARGET)
 
 $(TARGET): $(OBJS)
 	$(CC) $(OBJS) $(LDFLAGS) -o $@
-	@echo "[+] Built: $(TARGET)"
 
-$(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
-	$(CC) $(CFLAGS) -I$(INC_DIR) -c $< -o $@
+$(BUILD)/%.o: src/%.c $(wildcard include/*.h) | $(BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
 
-tests:
-	$(CC) -Wall -g -I$(INC_DIR) \
-	    $(SRC_DIR)/parser.c $(SRC_DIR)/utils.c \
-	    tests/test_parser.c -o tests/run_tests
-	./tests/run_tests
+$(BUILD):
+	mkdir -p $(BUILD)
+
+$(BUILD)/test_%: tests/test_%.c $(LIB_OBJS)
+	$(CC) $(CFLAGS) $< $(LIB_OBJS) $(LDFLAGS) -o $@
+
+test: $(BUILD)/test_utils $(BUILD)/test_parser
+	./$(BUILD)/test_utils
+	./$(BUILD)/test_parser
+
+attack: $(TARGET)
+	python3 tests/attack_tests.py $(TARGET)
 
 clean:
-	rm -rf $(OBJ_DIR) $(TARGET) tests/run_tests
+	rm -rf build build-san

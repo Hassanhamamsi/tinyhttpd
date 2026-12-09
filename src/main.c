@@ -1,18 +1,6 @@
-/*
- * main.c — entry point
- *
- * Responsibilities:
- *   1. Parse & validate the port argument          ← str_to_port()
- *   2. Fill ServerConfig safely                    ← safe_strncpy()
- *   3. Hand off to run_server()
- *
- * SECURE NOTE:
- *   Never trust argv[] directly.  argv[1] could be
- *   "99999", "-1", or a 10-MB string — validate first.
- */
-
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include "server.h"
 #include "utils.h"
 
@@ -20,25 +8,40 @@ int main(int argc, char *argv[])
 {
     ServerConfig config;
     uint16_t port = DEFAULT_PORT;
+    const char *root = "./www";
 
-    /* ── 1. Port argument ──────────────────────────────────────── */
-    if (argc == 2) {
-        if (str_to_port(argv[1], &port) != 0) {
-            fprintf(stderr, "Usage: %s [port 1024-65535]\n", argv[0]);
+    if (argc > 3) {
+        fprintf(stderr, "Usage: %s [port %d-%d] [document_root]\n", argv[0], MIN_PORT, MAX_PORT);
+        return EXIT_FAILURE;
+    }
+
+    if (argc >= 2) {
+        Error err = str_to_port(argv[1], &port);
+        if (err != SUCCESS) {
+            fprintf(stderr, "Invalid port '%s': %s\n", argv[1], error_to_string(err));
             return EXIT_FAILURE;
         }
     }
+    if (argc == 3)
+        root = argv[2];
 
-    /* ── 2. Fill config ────────────────────────────────────────── */
-    config.socket_fd = -1;
-    config.port      = port;
+    
+    char real_root[PATH_MAX];
+    if (realpath(root, real_root) == NULL) {
+        perror("document root");
+        return EXIT_FAILURE;
+    }
+    struct stat st;
+    if (stat(real_root, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        fprintf(stderr, "document root is not a directory: %s\n", real_root);
+        return EXIT_FAILURE;
+    }
 
-    /* TODO: accept root_dir from argv[2] and validate it exists   */
-    safe_strncpy(config.root_dir, "./www", sizeof(config.root_dir));
+    config.port = port;
+    if (safe_strncpy(config.root_dir, real_root, sizeof config.root_dir) != SUCCESS) {
+        fprintf(stderr, "document root path too long\n");
+        return EXIT_FAILURE;
+    }
 
-    /* ── 3. Run ────────────────────────────────────────────────── */
-    log_info("tinyhttpd starting on port %d  root=%s", port, config.root_dir);
-    run_server(&config);
-
-    return EXIT_SUCCESS;
+    return run_server(&config) == SUCCESS ? EXIT_SUCCESS : EXIT_FAILURE;
 }

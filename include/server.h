@@ -2,25 +2,23 @@
 #define SERVER_H
 
 #include <stdint.h>
+#include "utils.h"
 
-#define DEFAULT_PORT    8080
-#define MIN_PORT        1024   /* ports < 1024 need root; we refuse them */
-#define MAX_PORT        65535
-#define BACKLOG         10     /* listen() queue depth                    */
+#define DEFAULT_PORT      8080
+#define BACKLOG           16
+#define RECV_TIMEOUT_SEC  5
 
 typedef struct {
-    int      socket_fd;
     uint16_t port;
-    char     root_dir[512];   /* document root — must be validated       */
+    char     root_dir[PATH_MAX];
 } ServerConfig;
 
-/* ── Lifecycle ──────────────────────────────────────────────────────── */
-int  create_socket    (uint16_t port);
-int  start_listening  (int socket_fd);
-void run_server       (ServerConfig *config);
-
-/* ── Per-connection ─────────────────────────────────────────────────── */
+/* Return a file descriptor, or -1 on failure. */
+int  create_socket   (uint16_t port);
+int  start_listening (int socket_fd);
 int  accept_connection(int server_fd);
-void close_connection (int client_fd);
+void close_connection(int client_fd);
+
+Error run_server(const ServerConfig *config);
 
 #endif /* SERVER_H */

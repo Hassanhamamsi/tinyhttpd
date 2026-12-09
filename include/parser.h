@@ -2,73 +2,58 @@
 #define PARSER_H
 
 #include <stddef.h>
+#include "utils.h"
 
-/* ── Size limits — NEVER skip these ────────────────────────────────────
- *
- *  VULN CORNER:  No upper bound on request size → attacker sends 1 GB →
- *                malloc fails or heap is exhausted (DoS).
- *                Explicit caps here are part of the security model.
- */
-#define MAX_METHOD_LEN    8
+/* Hard limits. Every buffer in the parser is sized from these. */
+#define MAX_REQUEST_SIZE  8192   /* whole raw request                */
+#define MAX_REQUEST_LINE  1024
+#define MAX_METHOD_LEN    7
 #define MAX_PATH_LEN      512
 #define MAX_VERSION_LEN   16
 #define MAX_HEADER_NAME   64
-#define MAX_HEADER_VALUE  1024
-#define MAX_HEADERS       50
-#define MAX_REQUEST_SIZE  8192   /* 8 KB hard cap on raw request */
+#define MAX_HEADER_VALUE  256
+#define MAX_HEADERS       20
+#define MAX_BODY_SIZE     4096
 
-/* ── HTTP Method ────────────────────────────────────────────────────── */
 typedef enum {
-    METHOD_GET     = 0,
-    METHOD_POST    = 1,
-    METHOD_HEAD    = 2,
-    METHOD_UNKNOWN = 3
+    METHOD_GET,
+    METHOD_POST,
+    METHOD_HEAD,
+    METHOD_UNKNOWN
 } HttpMethod;
 
-/* ── Single header key/value pair ───────────────────────────────────── */
 typedef struct {
-    char name [MAX_HEADER_NAME ];
+    char name [MAX_HEADER_NAME];
     char value[MAX_HEADER_VALUE];
 } HttpHeader;
 
-/* ── Parsed HTTP request ────────────────────────────────────────────── */
 typedef struct {
-    HttpMethod  method;
-    char        path   [MAX_PATH_LEN   ];
-    char        version[MAX_VERSION_LEN];
-    HttpHeader  headers[MAX_HEADERS    ];
-    size_t      header_count;
-    int         content_length;   /* -1 = not present */
-    char       *body;             /* heap-alloc'd; may be NULL */
+    HttpMethod method;
+    char       path[MAX_PATH_LEN];      /* decoded + sanitized, always starts with '/' */
+    char       version[MAX_VERSION_LEN];
+    HttpHeader headers[MAX_HEADERS];
+    size_t     header_count;
+    int        content_length;          /* from the header, -1 if absent */
+    size_t     body_length;             /* bytes actually received       */
+    char      *body;                    /* heap, NUL-terminated, or NULL */
 } HttpRequest;
 
-/* ── Parse error codes ──────────────────────────────────────────────── */
-typedef enum {
-    PARSE_OK              = 0,
-    PARSE_ERR_EMPTY       = 1,
-    PARSE_ERR_METHOD      = 2,
-    PARSE_ERR_PATH        = 3,
-    PARSE_ERR_VERSION     = 4,
-    PARSE_ERR_HEADERS     = 5,
-    PARSE_ERR_TOO_LARGE   = 6,
-    PARSE_ERR_INVALID_CHAR= 7
-} ParseError;
+/* Predicate: 1 if buf[0..len) contains "\r\n\r\n" (and stores its index), else 0. */
+int has_header_end(const char *buf, size_t len, size_t *pos);
 
-/* ── Public API ─────────────────────────────────────────────────────── */
+/* Parses raw[0..len). raw is NOT a C string: only len is trusted. */
+Error parse_request     (const char *raw, size_t len, HttpRequest *req);
+Error parse_request_line(const char *line, size_t len, HttpRequest *req);
+Error parse_headers     (const char *block, size_t len, HttpRequest *req);
 
-/* Top-level: parses the whole raw request buffer.                       */
-ParseError parse_request     (const char *raw, size_t len, HttpRequest *req);
+/* "%41" -> "A". Decodes exactly ONCE. Rejects malformed %XX and %00. */
+Error url_decode   (const char *in, char *out, size_t out_size);
+/* Rejects "..", dotfiles, backslashes, control chars. Must run AFTER url_decode. */
+Error sanitize_path(const char *in, char *out, size_t out_size);
 
-/* Internal helpers (also exposed for unit-testing).                     */
-ParseError parse_request_line(const char *line, HttpRequest *req);
-ParseError parse_headers     (const char *block, HttpRequest *req);
+/* Case-insensitive lookup. Returns NULL if the header is absent. */
+const char *get_header(const HttpRequest *req, const char *name);
 
-/* Path safety:
- *   url_decode   : '%41' → 'A'  (returns 0 on success, -1 on bad input)
- *   sanitize_path: removes ".." components to stop directory traversal   */
-int url_decode    (const char *in, char *out, size_t out_size);
-int sanitize_path (const char *in, char *out, size_t out_size);
-
-void free_request (HttpRequest *req);
+void free_request(HttpRequest *req);
 
 #endif /* PARSER_H */
